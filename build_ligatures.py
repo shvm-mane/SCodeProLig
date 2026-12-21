@@ -142,9 +142,16 @@ def seq_examples(fira_ttf):
             g = [font.glyph_to_string(i.codepoint) for i in buf.glyph_infos]
             if len(g) == n and all(x.endswith((".seq", ".spacer")) for x in g):
                 for i, x in enumerate(g):
-                    if x.endswith(".seq") and x not in found:
-                        found[x] = (s, i)
-    return found
+                    if x.endswith(".seq"):
+                        found.setdefault(x, []).append((s, i))
+    # shortest string wins, but never one with a slash or bar the piece does not
+    # contain: slanted (italic) slashes and bars lean into the neighbouring cell
+    best = {}
+    for x, options in found.items():
+        def stray(opt):
+            return sum(1 for c in opt[0] if c in "/|" and CHAR[c] not in x)
+        best[x] = min(options, key=lambda o: (stray(o), len(o[0])))
+    return best
 
 
 class Shapes:
