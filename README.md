@@ -15,7 +15,7 @@
 - all 153 of JBM's ligatures (`->` `=>` `!==` `<=` `|>` etc), built the same way JBM does it (`calt`), still monospaced
 - 93 are redrawn from SCP's own shapes (arrows, `!=`, `==`, `++`, `::`, `{{`, `&&`...)
 - *the other 60 (`<=` `>=` `<>` `|>` `~>` etc) keep JBM's shapes
-- zero has the slash (\\), not the dot
+- zero has the slash (backslash), not the dot
 - `===` and `!==` have 3 bars
 - all 7 weights + italics, otf / ttf / woff2
 
