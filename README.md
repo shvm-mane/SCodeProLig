@@ -8,17 +8,17 @@
   <a href="https://github.com/shvm-mane/SCodeProLig/releases/latest"><b>DOWNLOAD</b></a>
 </p>
 
-i frankensteined source code pro and jetbrains mono ligatures together bcz Hasklig was built around haskell syntax.
+i frankensteined Source Code Pro and JetBrains Mono ligatures together bcz Hasklig was built around haskell syntax.
 
 ![preview](preview.png)
 
 ## what it does
 
-- **ligatures:** all 153 of jetbrains mono's (`->` `=>` `!==` `<=` `<!--` `|>` `www` etc), done the same way jetbrains mono does it
+- **ligatures:** all 153 of JBM's (`->` `=>` `!==` `<=` `<!--` `|>` `www` etc), done the same way JBM does it
 - **same rules:** it's `calt`, not `liga`. leading chars turn into an empty glyph, the last one draws the whole ligature, so everything stays monospaced and the cursor still moves per character
-- **everything else:** letters are untouched source code pro. all 7 weights + italics, otf / ttf / woff2
+- **everything else:** letters are untouched SCP. all 7 weights + italics, otf / ttf / woff2
 
-checked against jetbrains mono on ~490 code strings, ligature output is identical.
+checked against JBM on ~490 code strings, ligature output is identical.
 
 ## install
 
@@ -26,24 +26,12 @@ checked against jetbrains mono on ~490 code strings, ligature output is identica
 2. open all the fonts → **install** (mac: font book, windows: right click → install)
 3. pick **SCodeProLig** in your editor. vs code: `"editor.fontLigatures": true`
 
-terminal.app can't do ligatures. iterm2 needs "use ligatures" on.
-
 ## good to know
 
-- ligature shapes are jetbrains mono's, not redrawn in source code pro's style, so a ligated `->` looks a bit different from a lone `-` `>`
-- ligature stroke weight is matched per weight. extralight and light are a bit heavier than the letters (jb mono's thinnest is thicker)
+- ligature shapes are JBM's, not redrawn in SCP's style, so a ligated `->` looks a bit different from a lone `-` `>`
+- ligature stroke weight is matched per weight. extralight and light are a bit heavier than the letters (JBM's thinnest is thicker)
 - new glyphs have no ttf hinting, so tiny sizes on windows might look rough
 - no variable font
-
-## build it yourself
-
-```
-git clone https://github.com/JetBrains/JetBrainsMono
-git clone --branch release https://github.com/adobe-fonts/source-code-pro scp-release
-pip install fonttools brotli skia-pathops uharfbuzz
-python build_ligatures.py --scp scp-release --jbm JetBrainsMono --out dist
-python test_parity.py --jbm JetBrainsMono --built dist/TTF/SCodeProLig-Regular.ttf
-```
 
 ## credits
 
@@ -53,4 +41,4 @@ python test_parity.py --jbm JetBrainsMono --built dist/TTF/SCodeProLig-Regular.t
 
 ## license
 
-[SIL OFL 1.1](OFL-SourceCodePro.txt) ([jetbrains mono's](OFL-JetBrainsMono.txt)). the names "Source" and "JetBrains Mono" are reserved, hence the new name.
+[SIL OFL 1.1](OFL-SourceCodePro.txt) ([JetBrains Mono's](OFL-JetBrainsMono.txt)). the names "Source" and "JetBrains Mono" are reserved, hence the new name.
