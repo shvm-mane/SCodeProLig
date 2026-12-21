@@ -17,7 +17,8 @@ also [Ligaturizer](https://github.com/ToxicFrog/Ligaturizer) just copied Fira Co
 
 - **ligatures:** all 153 of JBM's (`->` `=>` `!==` `<=` `<!--` `|>` `www` etc), done the same way JBM does it
 - **same rules:** it's `calt`, not `liga`. leading chars turn into an empty glyph, the last one draws the whole ligature, so everything stays monospaced and the cursor still moves per character
-- **v2, redrawn in SCP's style:** the 28 arrow / bar ones (`->` `-->` `=>` `==>` `<->` `<=>` `==` `===` `>>=` etc) are built from SCP's own `-` `=` `<` `>` outlines, so they match the letters at every weight. the other 125 are JBM shapes reproportioned to SCP's character widths and heights
+- **redrawn in SCP's style:** 93 of the 153 are built from SCP's own outlines, not JBM's shapes: arrows and bars (`->` `=>` `<->` `>>=` `|->` `==` `===`), `!=` `!==` `=/=`, `++` `__`, and everything JBM only spaces out (`::` `..` `{{` `&&` `||` `//` `??`). they match the letters at every weight
+- **still JBM's shapes (60):** the ones that are their own symbol: `<=` `>=` `<>` `|>` `<|` `<$>` `<!--` `~>` `<~` `##` `#(` etc. weight-matched but not redrawn
 - **everything else:** letters are untouched SCP. all 7 weights + italics, otf / ttf / woff2
 
 checked against JBM on ~490 code strings, ligature output is identical.
@@ -30,12 +31,11 @@ checked against JBM on ~490 code strings, ligature output is identical.
 
 ## good to know
 
-- the 125 non-arrow ligatures (`!=` `<=` `>=` `|>` `<!--` `::` etc) are still JBM's designs, just resized to fit. fully redrawing those by hand is a v3 thing
-- `<=` and `>=` stay as ≤ ≥ like JBM, they're not composed arrows
-- extralight / light: the new strokes are a bit heavier than the letters (JBM's thinnest is thicker). arrows and bars match since they use SCP's own shapes
+- those 60 JBM-shaped ones need drawing by hand in a font editor, you can't build a `≤` or `▷` out of SCP's outlines automatically
+- extralight / light: JBM's thinnest is thicker than SCP's, so the 60 JBM-shaped ones are a bit heavy there. the 93 redrawn ones match
 - new glyphs have no ttf hinting, so tiny sizes on windows might look rough
 - no variable font
-- v1 (raw JBM shapes) is still in releases, or build it with `--style jbm`
+- v1 (the first release) was raw JBM shapes everywhere, `--style jbm` still builds that
 
 ## credits
 
