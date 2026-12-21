@@ -943,6 +943,89 @@ def slash_zero(font):
         _backslash_zero(font, plain)
 
 
+def _hull(points):
+    pts = sorted(set(points))
+    def half(seq):
+        h = []
+        for q in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (q[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (q[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(q)
+        return h[:-1]
+    return half(pts) + half(pts[::-1])
+
+
+def _contours(rec_value):
+    out, cur = [], []
+    for op, args in rec_value:
+        if op == "moveTo":
+            cur = [args[0]]
+        elif op in ("lineTo", "qCurveTo", "curveTo"):
+            cur += [q for q in args if q]
+        elif op in ("closePath", "endPath") and cur:
+            out.append(cur)
+            cur = []
+    return out
+
+
+def solid_strokes(font):
+    """% gets one unbroken slash and $ one stroke right through the S.
+
+    Source Code Pro cuts both: the % slash is two separate pieces and the $ stroke
+    only shows above and below the S. The gap is filled with the convex hull of the
+    two pieces (a straight, slanted bar for italics too), nothing else is touched.
+    """
+    gs = font.getGlyphSet()
+    for name in ("percent", "dollar"):
+        if name not in gs:
+            continue
+        rec = DecomposingRecordingPen(gs)
+        gs[name].draw(rec)
+        path = pathops.Path()
+        rec.replay(path.getPen())
+        if name == "percent":
+            ends = [c for c in _contours(rec.value) if len(c) == 4]        # the two slash pieces
+            if len(ends) != 2:
+                continue
+            pts = [q for c in ends for q in c]
+        else:
+            pts = []
+            b = path.bounds
+            for lo, hi in ((b[3] - 12, b[3] - 2), (b[1] + 2, b[1] + 12)):    # the stub above and below the S
+                band = pathops.Path()
+                bp = band.getPen()
+                bp.moveTo((-4000, lo)); bp.lineTo((4000, lo)); bp.lineTo((4000, hi)); bp.lineTo((-4000, hi)); bp.closePath()
+                sl = pathops.op(path, band, pathops.PathOp.INTERSECTION)
+                r2 = RecordingPen()
+                sl.draw(r2)
+                pts += [q for c in _contours(r2.value) for q in c]
+        hull = pathops.Path()
+        hp = hull.getPen()
+        h = _hull(pts)
+        hp.moveTo(h[0])
+        for q in h[1:]:
+            hp.lineTo(q)
+        hp.closePath()
+        path = pathops.op(path, hull, pathops.PathOp.UNION)
+        path.simplify(fix_winding=True, keep_starting_points=False)
+        path.clockwise = "glyf" in font
+        out = RecordingPen()
+        path.draw(out)
+        width = font["hmtx"][name][0]
+        if "glyf" in font:
+            gp = TTGlyphPen(None)
+            out.replay(gp)
+            font["glyf"].glyphs[name] = gp.glyph()
+        else:
+            top = font["CFF "].cff.topDictIndex[0]
+            cp = T2CharStringPen(width, None)
+            out.replay(cp)
+            top.CharStrings[name] = cp.getCharString(private=top.Private, globalSubrs=font["CFF "].cff.GlobalSubrs)
+        bp2 = BoundsPen(None)
+        out.replay(bp2)
+        font["hmtx"][name] = (width, int(round(bp2.bounds[0])))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scp", required=True, type=Path, help="dir with OTF/ and TTF/ (Source Code Pro release)")
@@ -973,6 +1056,7 @@ def main():
             available = set(font.getGlyphOrder()) | set(liga_names)
             kept_top, kept, dropped = select_lookups(jbm_gsub, available)
             slash_zero(font)
+            solid_strokes(font)
             add_glyphs(font, src, liga_names, nudges=nudges, fit=args.style == "fit")
             inject_calt(font, kept_top, kept)
             rename(font, ps_family)
