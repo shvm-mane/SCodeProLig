@@ -389,8 +389,67 @@ def add_glyphs(font, fira, names, italic, shapes=None, thin_by=0):
         font["glyf"].glyphOrder = order
 
 
+def _backslash_zero(font, name):
+    """Flip SCP's slashed zero so the slash runs \\ instead of /.
+
+    The slash is not its own contour: it is the gap that splits the counter in
+    two. Mirroring the two counter pieces about the oval's centre (through the
+    italic angle, so slanted counters stay slanted) mirrors the slash.
+    """
+    import pathops
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    gs = font.getGlyphSet()
+    rec = DecomposingRecordingPen(gs)
+    gs[name].draw(rec)
+    contours, cur = [], []
+    for op, args in rec.value:
+        cur.append((op, args))
+        if op in ("closePath", "endPath"):
+            contours.append(cur)
+            cur = []
+
+    def box(c):
+        pts = [q for op, a in c for q in a if q]
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    contours.sort(key=lambda c: -(box(c)[2] - box(c)[0]) * (box(c)[3] - box(c)[1]))
+    ox0, oy0, ox1, oy1 = box(contours[0])
+    t = ITALIC if font["post"].italicAngle else 0
+    cx, cy = (ox0 + ox1) / 2, (oy0 + oy1) / 2
+    path = pathops.Path()
+    pen = path.getPen()
+    for n, c in enumerate(contours):
+        rp = RecordingPen()
+        rp.value = list(c)
+        if n == 0:
+            rp.replay(pen)
+        else:
+            rp.replay(TransformPen(pen, (-1, 0, 2 * t, 1, 2 * cx - 2 * t * cy, 0)))
+    path.fillType = pathops.FillType.EVEN_ODD
+    path.simplify(fix_winding=True, keep_starting_points=False)
+    path.clockwise = "glyf" in font
+    out = RecordingPen()
+    path.draw(out)
+    width = font["hmtx"][name][0]
+    if "glyf" in font:
+        gp = TTGlyphPen(None)
+        out.replay(gp)
+        font["glyf"].glyphs[name] = gp.glyph()
+    else:
+        top = font["CFF "].cff.topDictIndex[0]
+        cp = T2CharStringPen(width, None)
+        out.replay(cp)
+        font["CFF "].cff.topDictIndex[0].CharStrings[name] = cp.getCharString(
+            private=top.Private, globalSubrs=font["CFF "].cff.GlobalSubrs)
+    bp = BoundsPen(None)
+    out.replay(bp)
+    font["hmtx"][name] = (width, int(round(bp.bounds[0])))
+
+
 def slash_zero(font):
-    """Make the slashed zero (SCP's `zero` feature) the default 0, not the dotted one."""
+    """Make the slashed zero (SCP's `zero` feature) the default 0, slash running \\."""
     import copy
     pairs = {"zero": "zero.a", "zero.onum": "zero.b", "zero.cap": "zero.c"}
     for plain, slashed in pairs.items():
@@ -402,6 +461,7 @@ def slash_zero(font):
             cs = font["CFF "].cff.topDictIndex[0].CharStrings
             cs[plain] = copy.deepcopy(cs[slashed])
         font["hmtx"][plain] = font["hmtx"][slashed]
+        _backslash_zero(font, plain)
 
 
 def rename(font, ps_family):
