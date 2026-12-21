@@ -739,6 +739,22 @@ def compose_joined(name, sset, clockwise):
         slash_k = NOT_EQUAL[parts]
         if parts == ("exclam", "equal", "equal"):
             xs = _three_bars(xs)          # JBM draws !== over three bars
+        if parts[0] == "slash":
+            # /= and /== : the slash stands in the first cell and the bars start at it
+            # (only != and !== have the slash across the middle of the bars)
+            sb = placed("slash", 0).bounds
+            mid = cell(0) + CELL / 2
+            for y0, y1, (a, b) in xs:
+                paths.append(_rect(mid, y0, cell(n - 1) + b, y1))
+            paths.append(placed("slash", mid - (sb[0] + sb[2]) / 2))
+            return _union(paths, clockwise)
+        if parts == ("equal", "exclam", "equal"):
+            # =!= : two bars with a ! between them, not a slash through them
+            for y0, y1, (a, b) in xs:
+                paths.append(_rect(cell(0) + a, y0, cell(1) + 25, y1))
+                paths.append(_rect(cell(2) - 25, y0, cell(2) + b, y1))
+            paths.append(placed("exclam", cell(1)))
+            return _union(paths, clockwise)
         for y0, y1, (a, b) in xs:
             paths.append(_rect(cell(0) + a, y0, cell(n - 1) + b, y1))
         centre = cell(slash_k) + (CELL / 2 if slash_k else CELL)
