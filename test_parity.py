@@ -1,56 +1,60 @@
 #!/usr/bin/env python3
-"""Shape code strings with HarfBuzz in JetBrains Mono and in the built font and
-require identical ligature glyph sequences (SPC / *.liga). Needs `uharfbuzz`.
+"""Check SCodeProLig shapes text the way Fira Code does.
 
-  python test_parity.py --jbm JetBrainsMono --built dist/TTF/SCodeProLig-Regular.ttf
+Shapes a few thousand strings in the original Fira Code and in the built font
+and requires the same glyph names, advances all 600 (monospace), per string.
+
+  python -I test_parity.py --fira <unzipped Fira Code release> --built dist/TTF/SCodeProLig-Regular.ttf
 """
 import argparse
+import itertools
 import sys
 from pathlib import Path
 
 import uharfbuzz as hb
-from fontTools.ttLib import TTFont
 
-CODE = ["a -> b", "x => y", "if (a != b && c !== d) {}", "a <= b >= c", "<!-- html -->",
-        "</div>", "a == b === c", "x ==== y", "<<<< x >>>>", "#!/bin/sh", "a::b", "a ?? b ?. c",
-        "x |> f <| y", "0xFF && 0x1F", "List<Int>->Int", "-- haskell", "a >>= b =<< c",
-        "i++ + --j", "a ... b ..< c", "{{ t }}", "x := y", "a /= b", "::: ===> <=> <==>",
-        "<-> <--> --> ---", "~> <~ ~~> <~~", "<-<-", "<-<<-<", "a \\/ b", "a /\\ b"]
-
-
-def shape(path, text):
-    f = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
-    b = hb.Buffer(); b.add_str(text); b.guess_segment_properties()
-    hb.shape(f, b, {"calt": True})
-    return [f.glyph_to_string(i.codepoint) for i in b.glyph_infos], [p.x_advance for p in b.glyph_positions]
+HAND = """-> --> ---> => ==> <- <-- <-> <=> <== <==> >= <= |-> |- -| ||= =<< >>= ->> <<- >>- -<< >- -<
+== === != !== =/= /= /== =!= ++ +++ :: ::: ::= := =: .. ... ..= ..< .? ?. ?? ;; !! !!. ** *** *> */ /* // /// \\\\ /\\ \\/
+|| ||| |>  <| <|> ||> <|| <||| |||> |} |] {| [| [||] <$ <$> $> <+ <+> +> <* <*> </ </> /> <!-- <!--- --> <~ <~~ ~> ~~> ~- -~ ~~ ~@
+<> << <<< >> >>> #{ #[ #( #_ #_( #? #: #! #= ## ### #### ]# && %% ^= www wwww 0xFF 2x4 1x1 a-b a+b a*b a:b x*y
+const f = (a, b) => a >= b && a !== c || d <= e ? x : y; if (x != y) { z->w; } // comment /* block */ <!-- html -->
+for i in 0..10 { a ??= b; c ?. d } let v = [1,2,3] |> map(f) <$> g <*> h; x := y; a == b === c; 0x1F + 2x3 - y"""
 
 
-def norm(names):  # base glyph names differ between fonts; ligature machinery must not
-    return [n if n == "SPC" or n.endswith(".liga") else "g" for n in names]
+def corpus():
+    out = []
+    for line in HAND.splitlines():
+        out += line.split(" ") + [line]
+    alphabet = "<>-=|/#_:!.~*+"
+    for n in (2, 3, 4):
+        out += ["".join(t) for t in itertools.product(alphabet, repeat=n)]
+    out += ["a" + s + "b" for s in ("-", "+", "*", ":", ".", "->", "<-", "=>", "::", "--", "==", "##")]
+    return [s for s in dict.fromkeys(out) if s]
+
+
+def shape(font, text):
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf, {"calt": True, "liga": True})
+    return [font.glyph_to_string(i.codepoint) for i in buf.glyph_infos], [p.x_advance for p in buf.glyph_positions]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--jbm", type=Path, required=True)
-    ap.add_argument("--built", type=Path, required=True)
+    ap.add_argument("--fira", required=True, type=Path)
+    ap.add_argument("--built", required=True, type=Path)
     a = ap.parse_args()
-    ref = a.jbm / "fonts" / "ttf" / "JetBrainsMono-Regular.ttf"
-    tt = TTFont(ref)
-    rc = {v: k for k, v in tt.getBestCmap().items()}
-    seqs = set()
-    for g in tt.getGlyphOrder():
-        if g.endswith(".liga"):
-            parts = g[:-5].split("_")
-            if all(p in rc for p in parts):
-                seqs.add("".join(chr(rc[p]) for p in parts))
-    corpus = sorted(seqs) + [f"a {s} b" for s in seqs] + [s + s for s in seqs] + CODE
-    bad = 0
-    for t in corpus:
-        (rn, _), (bn, adv) = shape(ref, t), shape(a.built, t)
-        if norm(rn) != norm(bn) or any(w != 600 for w in adv):
-            bad += 1
-            print("MISMATCH", repr(t), rn, bn)
-    print(f"{len(corpus)} strings, {bad} mismatches")
+    ref = hb.Font(hb.Face(hb.Blob.from_file_path(str(a.fira / "ttf" / "FiraCode-Regular.ttf"))))
+    got = hb.Font(hb.Face(hb.Blob.from_file_path(str(a.built))))
+    bad, strings = [], corpus()
+    for s in strings:
+        (g1, _), (g2, adv) = shape(ref, s), shape(got, s)
+        if g1 != g2 or set(adv) - {600}:
+            bad.append((s, g1, g2, set(adv)))
+    for s, g1, g2, adv in bad[:12]:
+        print(f"MISMATCH {s!r}\n  fira: {g1}\n  ours: {g2} {adv}")
+    print(f"{len(strings)} strings, {len(bad)} mismatches")
     return 1 if bad else 0
 
 

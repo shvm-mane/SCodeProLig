@@ -1,7 +1,7 @@
 <h1 align="center">SCodeProLig</h1>
 
 <p align="center">
-  i gave Source Code Pro its own* ligatures.
+  Source Code Pro <code>+</code> Fira Code ligatures
 </p>
 
 <p align="center">
@@ -12,10 +12,13 @@
 
 ## what it does
 
-- all 153 of JBM's ligatures (`->` `=>` `!==` `<=` `|>` etc), built the same way JBM does it (`calt`), still monospaced
-- 93 are redrawn from SCP's own shapes (arrows, `!=`, `==`, `++`, `::`, `{{`, `&&`...)
-- *the other 60 (`<=` `>=` `<>` `|>` `~>` etc) keep JBM's shapes
+- all of Fira Code's ligatures (`->` `=>` `!==` `<=` `|>` `<$>` `www` etc), same `calt` rules as Fira Code, still monospaced
+- redrawn in SCP's style: arrows, `==` `===` `!=` `!==`, `++`, `//`, `::`, `<*>` and the arrow/bar pieces, built from SCP's own outlines at every weight
+- not redrawn: `<=` `>=` `<>` `|>` `<|` `~>` `www` `&&` `??` etc keep Fira's shapes, scaled and weight-matched
+- zero has the slash, not the dot
 - all 7 weights + italics, otf / ttf / woff2
+
+checked against Fira Code on 40k+ strings, ligature output is identical.
 
 ## install
 
@@ -26,9 +29,10 @@
 ## credits
 
 - **[Source Code Pro](https://github.com/adobe-fonts/source-code-pro)** by Paul D. Hunt & Teo Tuominen (Adobe): the letters
-- **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by the JetBrains Mono Project Authors: the ligatures
+- **[Fira Code](https://github.com/tonsky/FiraCode)** by Nikita Prokopov & the Fira Code Project Authors: the ligatures
+- v1 used [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)'s ligatures instead, still in the old releases
 - **[Hasklig](https://github.com/i-tu/Hasklig)**, **[SemanticCode](https://github.com/ed359/SemanticCode)**, **[Ligaturizer](https://github.com/ToxicFrog/Ligaturizer)** reference, no code used
 
 ## license
 
-[SIL OFL 1.1](OFL-SourceCodePro.txt) ([JetBrains Mono's](OFL-JetBrainsMono.txt)). "Source" and "JetBrains Mono" are reserved names, hence the new name.
+[SIL OFL 1.1](OFL-SourceCodePro.txt) ([Fira Code's](OFL-FiraCode.txt)). "Source" is a reserved name, hence the new name.
