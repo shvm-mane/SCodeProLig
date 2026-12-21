@@ -791,6 +791,46 @@ def jbm_instance(cache, jbm_dir, italic, wght, names):
     return cache[key]
 
 
+def _centre_like_ref(ops, ref_bounds, name, clockwise):
+    """Keep a composed ligature as well centred as the reference's is.
+
+    Rails and bars are SCP's own lengths, which can leave e.g. `|-` or `->>` hanging to
+    one side of its cells while the reference sits in the middle. If the composed
+    shape is further from the middle of its cells than the reference, slide it to
+    where the reference's ink is."""
+    parts = name[: -len(LIG_SUFFIX)].split("_")
+    n = len(parts)
+    cell_c = -(n - 1) * 300
+    bp = BoundsPen(None)
+    rp = RecordingPen()
+    rp.value = ops
+    rp.replay(bp)
+    if not bp.bounds or not ref_bounds:
+        return ops
+    # a rail running out of the first/last cell stops where the reference's does
+    lo = ref_bounds[0] - 12 if parts[0] in RAILS and bp.bounds[0] < ref_bounds[0] - 12 else None
+    hi = ref_bounds[2] + 12 if parts[-1] in RAILS and bp.bounds[2] > ref_bounds[2] + 12 else None
+    if lo is not None or hi is not None:
+        path = pathops.Path()
+        rp.replay(path.getPen())
+        keep = _rect(ref_bounds[0] if lo is not None else -9000, -9000, ref_bounds[2] if hi is not None else 9000, 9000)
+        path = pathops.op(path, keep, pathops.PathOp.INTERSECTION)
+        path.simplify(fix_winding=True, keep_starting_points=False)
+        path.clockwise = clockwise
+        rp = RecordingPen()
+        path.draw(rp)
+        bp = BoundsPen(None)
+        rp.replay(bp)
+        ops = rp.value
+    ours = (bp.bounds[0] + bp.bounds[2]) / 2
+    ref = (ref_bounds[0] + ref_bounds[2]) / 2
+    if abs(ours - cell_c) > abs(ref - cell_c) + 12:
+        out = RecordingPen()
+        rp.replay(TransformPen(out, (1, 0, 0, 1, round(ref - ours), 0)))
+        return out.value
+    return ops
+
+
 def add_glyphs(font, src, names, nudges=None, fit=True):
     """Copy `names` from font `src` (glyf-flavoured) into `font` (glyf or CFF)."""
     src_set = src.getGlyphSet()
@@ -810,7 +850,10 @@ def add_glyphs(font, src, names, nudges=None, fit=True):
         if fit and name != SPACER:
             composed = build_scp_glyph(name, scp_set, (nudges or {}).get(name), clockwise=not is_cff)
             if composed is not None:
+                jb = BoundsPen(src_set)
+                rec.replay(jb)
                 rec.value = composed
+                rec.value = _centre_like_ref(rec.value, jb.bounds, name, clockwise=not is_cff)
         bp = BoundsPen(src_set)
         rec.replay(bp)
         lsb = int(round(bp.bounds[0])) if bp.bounds else 0
