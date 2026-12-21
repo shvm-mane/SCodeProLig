@@ -600,6 +600,26 @@ def ref_nudges(ref_static, name, cell=None, scale=1.0, parts=None):
     return out
 
 
+def extent_nudges(ref_static, name, cell=None, scale=1.0, parts=None):
+    """Per-cell (dx, 0) from how far the reference squeezes the ligature's ends.
+
+    Used where the reference merges or redraws the characters (so contours cannot
+    be matched one to one) but still only moves them sideways: the first and last
+    cell move by the change in the left and right extent, cells between interpolate.
+    """
+    gs = ref_static.getGlyphSet()
+    cell = cell or CELL
+    parts = parts or name[: -len(LIG_SUFFIX)].split("_")
+    n = len(parts)
+    plain = []
+    for k, ch in enumerate(parts):
+        plain += _contour_boxes(gs, ch, -(n - 1 - k) * cell, scale)
+    lig = _contour_boxes(gs, name, 0, scale)
+    d_left = min(b[0] for b in lig) - min(b[0] for b in plain)
+    d_right = max(b[2] for b in lig) - max(b[2] for b in plain)
+    return {k: (round(d_left + (d_right - d_left) * (k / (n - 1) if n > 1 else 0)), 0) for k in range(n)}
+
+
 def _union(paths, clockwise):
     merged = paths[0]
     for piece in paths[1:]:
@@ -628,7 +648,7 @@ def compose_nudged(name, sset, nudge, clockwise):
         rp = RecordingPen()
         rp.value = _glyph_ops(sset, ch)
         rp.replay(TransformPen(p.getPen(), (1, 0, 0, 1, -(n - 1 - k) * CELL + dx, dy)))
-        if ch in BARS and CHEVRONS & set(parts):   # the | inside <|> is shorter than a lone |
+        if ch in BARS and n > 1:   # the | inside <|> or |] is shorter than a lone |
             p = _clip_y(p, BAR_CLIP)
         paths.append(p)
     return _union(paths, clockwise)

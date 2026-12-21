@@ -13,8 +13,8 @@
 ## what it does
 
 - all of Fira Code's ligatures (`->` `=>` `!==` `<=` `|>` `<$>` `www` etc), same `calt` rules as Fira Code, still monospaced
-- redrawn in SCP's style: arrows, `==` `===` `!=` `!==`, `++`, `//`, `::`, `<*>` and the arrow/bar pieces, built from SCP's own outlines at every weight
-- not redrawn: `<=` `>=` `<>` `|>` `<|` `~>` `www` `&&` `??` etc keep Fira's shapes, scaled and weight-matched
+- redrawn in SCP's style (built from SCP's own outlines, every weight): arrows, `==` `===` `!=` `!==`, `++`, `//`, `::`, `<*>`, plus the letter ones: `&&` `%%` `??` `www` `<$>` `#(` `<!--` etc
+- not redrawn: `<=` `>=` `<>` `|>` `<|` and the `~` waves (`~>` `~~` `<~`) are geometric shapes, so they keep Fira's, scaled and weight-matched
 - zero has the slash, not the dot
 - all 7 weights + italics, otf / ttf / woff2
 

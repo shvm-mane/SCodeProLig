@@ -8,6 +8,7 @@ characters, and otherwise taken from Fira Code at a matching stem weight.
 """
 import argparse
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -26,6 +27,20 @@ from fontTools.varLib import instancer
 FIRA_WEIGHT = {"ExtraLight": 300, "Light": 300, "Regular": 327, "Medium": 399,
                "Semibold": 458, "Bold": 594, "Black": 690}
 # raw Fira outlines at the two lightest weights are eroded by this much per side
+# ligatures made only of letters, digits and brackets: drawn from SCP's characters
+SIDEWAYS = set('''ampersand_ampersand percent_percent question_question question_equal w_w_w
+    asciicircum_equal asciitilde_at dollar_greater less_dollar less_dollar_greater
+    numbersign_braceleft numbersign_bracketleft numbersign_parenleft numbersign_question
+    numbersign_colon numbersign_equal numbersign_exclam bracketright_numbersign
+    bar_braceright bar_bracketright braceleft_bar bracketleft_bar
+    colon_equal colon_colon_equal less_slash less_slash_greater slash_greater'''.split())
+# where the end-to-end squeeze is not the whole story: {cell: (dx, dy)}
+NUDGE_FIX = {
+    "asciicircum_equal": {0: (50, -80)},
+    "colon_equal": {0: (0, 58), 1: (0, 0)},
+    "colon_colon_equal": {0: (0, 51), 1: (0, 51), 2: (-54, 0)},
+}
+
 THIN = {"ExtraLight": 15, "Light": 10}
 SX = 0.5          # Fira advance 1200 -> SCP 600
 RAW_DY = 15       # Fira centres its symbols 17 units lower than SCP does
@@ -216,7 +231,16 @@ class Shapes:
             return self.not_equal(name, parts, 2)
         if set(parts) == {"plus"}:
             return b.compose_joined(name, self.sset, self.cw)
+        custom = getattr(self, "lig_" + name[:-5], None)
+        if custom:
+            return custom(name)
         nudge = b.ref_nudges(self.fira, name, cell=1200, scale=SX)
+        key = name[:-5]
+        if nudge is None and key in SIDEWAYS:
+            # Fira merges or redraws these, but they are still SCP's own characters
+            # pulled together: the ends move by the amount Fira squeezes them
+            nudge = b.extent_nudges(self.fira, name, cell=1200, scale=SX)
+            nudge.update(NUDGE_FIX.get(key, {}))
         if nudge is not None:
             return b.compose_nudged(name, self.sset, nudge, self.cw)
         return None
@@ -331,6 +355,60 @@ class Shapes:
             paths.append(b._rect(-OVERLAP, y0, 90, y1))
             paths.append(b._rect(b.CELL - 90, y0, b.CELL + OVERLAP, y1))
         return self._finish(paths)
+
+    # -- ligatures that need more than sideways nudges ---------------------
+    def _lig_boxes(self, name):
+        """Fira's contour boxes for the ligature, in SCP units, left to right."""
+        return sorted(((x0, y0 + RAW_DY, x1, y1 + RAW_DY) for x0, y0, x1, y1 in b._contour_boxes(self.fset, name, 0, SX)))
+
+    def _plain_boxes(self, ch, dx):
+        return [(x0, y0 + RAW_DY, x1, y1 + RAW_DY) for x0, y0, x1, y1 in b._contour_boxes(self.fset, ch, dx, SX)]
+
+    def lig_numbersign_underscore(self, name):
+        """# with the underscore running on from it: SCP's # and SCP's underscore weight."""
+        boxes = self._lig_boxes(name)
+        wide = max(boxes, key=lambda q: q[2] - q[0])
+        ub = b.glyph_box(self.sset, "underscore")
+        bar = b.glyph_box(self.sset, "bar")
+        hash_dx = b.extent_nudges(self.fira, name, cell=1200, scale=SX)[0][0]
+        y0 = wide[1]                      # Fira's L: a stem down from the #, then the underscore
+        hashed = self._shift("numbersign", -b.CELL + hash_dx, 0)
+        foot = hashed.bounds[1]
+        left = b._clip_y(hashed, (foot, foot + 8)).bounds[0]   # left edge of the #'s left leg at its foot
+        return self._finish([hashed,
+                             b._rect(wide[0], y0, wide[2], y0 + (ub[3] - ub[1])),
+                             b._rect(left, y0, left + (bar[2] - bar[0]), foot + 20)])
+
+    def lig_less_exclam_hyphen_hyphen(self, name):
+        """<!-- : SCP's <, SCP's !, and one hyphen bar running to the end like Fira's."""
+        boxes = self._lig_boxes(name)
+        chev, bar = boxes[0], boxes[-1]
+        mid = boxes[1:-1]
+        n = 4
+        plain_less = self._plain_boxes("less", -(n - 1) * 1200)
+        plain_bang = self._plain_boxes("exclam", -(n - 2) * 1200)
+        dx_less = round(chev[0] - min(q[0] for q in plain_less))
+        dx_bang = round(sum((q[0] + q[2]) / 2 for q in mid) / len(mid) - sum((q[0] + q[2]) / 2 for q in plain_bang) / len(plain_bang))
+        hb = b.glyph_box(self.sset, "hyphen")
+        return self._finish([self._shift("less", -(n - 1) * b.CELL + dx_less, 0),
+                             self._shift("exclam", -(n - 2) * b.CELL + dx_bang, 0),
+                             b._rect(bar[0], hb[1], bar[2], hb[3])])
+
+    def _slash_pair(self, name, first, second):
+        box = self._fira_box(name)
+        lim = (box[1] + RAW_DY, box[3] + RAW_DY)
+        nudge = b.extent_nudges(self.fira, name, cell=1200, scale=SX)
+        paths = []
+        for k, ch in enumerate((first, second)):
+            dx, _ = nudge[k]
+            paths.append(b._clip_y(self._shift(ch, -(1 - k) * b.CELL + dx, 0), lim))
+        return self._finish(paths)
+
+    def lig_backslash_slash(self, name):
+        return self._slash_pair(name, "backslash", "slash")
+
+    def lig_slash_backslash(self, name):
+        return self._slash_pair(name, "slash", "backslash")
 
     # -- look-alikes used by the contextual rules --------------------------
     def variant(self, name):
@@ -525,6 +603,7 @@ def main():
             if args.report:
                 import collections
                 print(dict(collections.Counter(shapes.report.values())))
+                print("raw:", " ".join(sorted(n for n, k in shapes.report.items() if k == "fira")))
             b.inject_calt(font, kept_top, kept)
             rename(font, ps_family)
             out = args.out / fmt
