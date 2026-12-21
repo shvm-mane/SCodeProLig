@@ -9,6 +9,7 @@
 </p>
 
 i frankensteined Source Code Pro and JetBrains Mono ligatures together bcz Hasklig was built around haskell syntax.
+also [Ligaturizer](https://github.com/ToxicFrog/Ligaturizer) just copied Fira Code's ligatures instead of drawing around the font.
 
 ![preview](preview.png)
 
