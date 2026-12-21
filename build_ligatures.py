@@ -15,6 +15,10 @@ How JetBrains Mono does ligatures (and what this script copies):
   * The `.liga` glyphs plus ~150 chain-context lookups (longest match first,
     with "ignore" guards so `====` or `<<<<` don't half-ligate) do the work.
 
+v2 additionally redraws the arrow / bar ligatures in Source Code Pro's own
+shapes (compose_rails) and reproportions the rest to Source Code Pro's character
+sizes (fit_recording); `--style jbm` gives the raw JetBrains Mono shapes (v1).
+
 This script transplants exactly that machinery from the JetBrains Mono
 variable fonts into the finished Source Code Pro static fonts:
 
@@ -35,9 +39,11 @@ import copy
 import sys
 from pathlib import Path
 
+import pathops
 from fontTools.cffLib import CFFFontSet  # noqa: F401  (import check)
 from fontTools.pens.boundsPen import BoundsPen
-from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.recordingPen import DecomposingRecordingPen, RecordingPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -280,6 +286,294 @@ def inject_calt(font, kept_top, kept):
 
 
 # ---------------------------------------------------------------------------
+# Fitting JetBrains Mono ligature outlines to Source Code Pro's characters
+# ---------------------------------------------------------------------------
+#
+# A ligature glyph covers N cells (the last cell sits at x=0, earlier cells at
+# -600, -1200, ...). Cell k shows character p_k. For each cell we learn how
+# Source Code Pro draws p_k differently from JetBrains Mono (e.g. SCP's `-` is
+# 430 wide, JBM's 320; SCP's `>` is taller) and warp the ligature outline in
+# that cell the same way. Cell edges stay fixed, so strokes still join across
+# cells. Flat edges (bar ends, `=` rails) are matched one-to-one when both fonts
+# have the same number of them, else the bounding box is used.
+
+CELL = 600
+RAIL_CHARS = {"hyphen", "equal", "greater", "less", "asciitilde", "plus"}
+TALL_CHARS = {"bar", "bracketleft", "bracketright", "braceleft", "braceright",
+              "parenleft", "parenright", "dollar", "at"}
+
+
+def _cluster(vals, tol=2):
+    out = []
+    for v in sorted(vals):
+        if out and v - out[-1] <= tol:
+            continue
+        out.append(v)
+    return out
+
+
+def flat_edges(glyphset, name):
+    """x positions of vertical and y positions of horizontal straight edges."""
+    rec = DecomposingRecordingPen(glyphset)
+    glyphset[name].draw(rec)
+    xs, ys = set(), set()
+    cur = start = None
+
+    def seg(a, b):
+        if a is None or b is None:
+            return
+        if abs(a[1] - b[1]) < 1 and abs(a[0] - b[0]) >= 40:
+            ys.add(round(a[1]))
+        if abs(a[0] - b[0]) < 1 and abs(a[1] - b[1]) >= 40:
+            xs.add(round(a[0]))
+
+    for op, args in rec.value:
+        if op == "moveTo":
+            cur = start = args[0]
+        elif op == "lineTo":
+            seg(cur, args[0])
+            cur = args[0]
+        elif op in ("qCurveTo", "curveTo"):
+            cur = args[-1]
+        elif op in ("closePath", "endPath"):
+            seg(cur, start)
+            cur = start
+    return _cluster(xs), _cluster(ys)
+
+
+def glyph_box(glyphset, name):
+    bp = BoundsPen(glyphset)
+    glyphset[name].draw(bp)
+    return bp.bounds
+
+
+def axis_knots(j_edges, s_edges, j_lo, j_hi, s_lo, s_hi):
+    if len(j_edges) == len(s_edges) >= 2:
+        return list(zip(j_edges, s_edges))
+    return [(j_lo, s_lo), (j_hi, s_hi)]
+
+
+def make_map(knots, prefer=0):
+    """Piecewise-linear map through `knots`; slope 1 outside (a pure shift).
+
+    The first `prefer` knots are added first, so when knots would make the map
+    non-monotonic the preferred ones survive.
+    """
+    ks = []
+    for k in list(knots[:prefer]) + list(knots[prefer:]):
+        trial = sorted(ks + [k])
+        if all(a0 < a1 and b0 < b1 for (a0, b0), (a1, b1) in zip(trial, trial[1:])):
+            ks = trial
+
+    def f(v):
+        if v <= ks[0][0]:
+            return v + ks[0][1] - ks[0][0]
+        if v >= ks[-1][0]:
+            return v + ks[-1][1] - ks[-1][0]
+        for (a0, b0), (a1, b1) in zip(ks, ks[1:]):
+            if v <= a1:
+                return b0 + (v - a0) * (b1 - b0) / (a1 - a0)
+    return f
+
+
+def fit_recording(rec_value, name, jset, sset):
+    """Return the ligature outline warped to Source Code Pro's cell characters."""
+    parts = name[: -len(LIG_SUFFIX)].split("_")
+    n = len(parts)
+    origin = -(n - 1) * CELL
+    xknots, ystrong, yweak, own = [], [], [], {}
+    for k, ch in enumerate(parts):
+        o = origin + k * CELL
+        jb, sb = glyph_box(jset, ch), glyph_box(sset, ch)
+        jx, jy = flat_edges(jset, ch)
+        sx, sy = flat_edges(sset, ch)
+        xk = axis_knots(jx, sx, jb[0], jb[2], sb[0], sb[2])
+        yk = axis_knots(jy, sy, jb[1], jb[3], sb[1], sb[3])
+        xknots += [(o, o)] + [(o + a, o + b) for a, b in xk] + [(o + CELL, o + CELL)]
+        if ch in RAIL_CHARS:
+            # rails, shafts and arrow heads share ONE y map for the whole
+            # glyph so a stroke running through several cells stays straight
+            # (the rails of ==>, the shaft of -->). Matched flat edges win.
+            if ch in ("hyphen", "equal") and len(jy) == len(sy) >= 2:
+                ystrong += list(zip(jy, sy))
+            else:
+                yweak += [(jb[1], sb[1]), (jb[3], sb[3])]
+        else:
+            own[k] = make_map(yk)  # free-standing chars: fit on their own
+    xmap = make_map(xknots)
+    rail_map = make_map(ystrong + yweak, prefer=len(ystrong)) if (ystrong or yweak) else (lambda v: v)
+    if ystrong:
+        # the glyph has rails: everything but tall chars follows them, so rails
+        # cross e.g. the slash of =/= without tilting
+        own = {k: m for k, m in own.items() if parts[k] in TALL_CHARS}
+
+    def pt(p):
+        if p is None:
+            return None
+        k = min(max(int((p[0] - origin) // CELL), 0), n - 1)
+        return (xmap(p[0]), own.get(k, rail_map)(p[1]))
+
+    return [(op, tuple(pt(a) for a in args)) for op, args in rec_value]
+
+
+# ---------------------------------------------------------------------------
+# Composing arrows and rails from Source Code Pro's own outlines
+# ---------------------------------------------------------------------------
+#
+# `->  -->  =>  ==>  <->  <==>  >>=  ===  --` and friends are just rails (the
+# bars of `-` and `=`) joined up, with chevrons (`<` `>`) at the ends. For those
+# we do not borrow JetBrains Mono's shapes at all: the chevrons are Source Code
+# Pro's own `<` `>` outlines, the rails are bars with Source Code Pro's own
+# thickness and extent, joined across cells and ended inside the chevron stroke.
+
+CHEVRONS = {"less", "greater"}
+RAILS = {"hyphen", "equal"}
+NOT_ARROWS = {("less", "equal"), ("greater", "equal")}  # JBM draws these as <= >= (≤ ≥)
+
+
+def _path_from(rec_value, dx=0):
+    path = pathops.Path()
+    rp = RecordingPen()
+    rp.value = list(rec_value)
+    rp.replay(TransformPen(path.getPen(), (1, 0, 0, 1, dx, 0)))
+    return path
+
+
+def _rect(x0, y0, x1, y1):
+    path = pathops.Path()
+    pen = path.getPen()
+    pen.moveTo((x0, y0)); pen.lineTo((x1, y0)); pen.lineTo((x1, y1)); pen.lineTo((x0, y1))
+    pen.closePath()
+    return path
+
+
+def _convex_hull(points):
+    pts = sorted(set((round(x, 3), round(y, 3)) for x, y in points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _polygon(pts):
+    path = pathops.Path()
+    pen = path.getPen()
+    pen.moveTo(pts[0])
+    for q in pts[1:]:
+        pen.lineTo(q)
+    pen.closePath()
+    return path
+
+
+def _span_at(path, y, lo=-4000, hi=4000):
+    """(xmin, xmax) of `path` on the horizontal line at height y."""
+    cut = pathops.op(path, _rect(lo, y - 1, hi, y + 1), pathops.PathOp.INTERSECTION)
+    b = cut.bounds
+    return (b[0], b[2]) if b and b[2] > b[0] else None
+
+
+def compose_rails(name, sset, clockwise):
+    """Return outline ops for a rail/arrow ligature made of SCP shapes, or None."""
+    parts = name[: -len(LIG_SUFFIX)].split("_")
+    if not set(parts) <= (CHEVRONS | RAILS) or not set(parts) & RAILS:
+        return None
+    if tuple(parts) in NOT_ARROWS:
+        return None
+    n = len(parts)
+    origin = -(n - 1) * CELL
+    cell = lambda k: origin + k * CELL  # noqa: E731
+
+    glyph_ops = {}
+    for ch in set(parts):
+        rec = DecomposingRecordingPen(sset)
+        sset[ch].draw(rec)
+        glyph_ops[ch] = rec.value
+    bands = {}
+    for ch in RAILS & set(parts):
+        _, edges = flat_edges(sset, ch)
+        if len(edges) not in (2, 4):
+            return None
+        base = _path_from(glyph_ops[ch])
+        bands[ch] = []
+        for y0, y1 in zip(edges[0::2], edges[1::2]):
+            span = _span_at(base, (y0 + y1) / 2)
+            if span is None:
+                return None
+            bands[ch].append((y0, y1, span))
+
+    parts_paths = []
+    chev_path, hull_path, hull_box = {}, {}, {}
+    for k, ch in enumerate(parts):
+        if ch in CHEVRONS:
+            chev_path[k] = _path_from(glyph_ops[ch], cell(k))
+            parts_paths.append(chev_path[k])
+            pts = _convex_hull([pt for pt in chev_path[k].points])
+            hull_path[k] = _polygon(pts)
+            xs_ = [q[0] for q in pts]
+            hull_box[k] = (min(xs_), max(xs_))
+
+    def open_side(chev_k, rail_on_right):
+        # `<` opens to the right, `>` opens to the left
+        return (parts[chev_k] == "less") == rail_on_right
+
+    k = 0
+    while k < n:
+        if parts[k] not in RAILS:
+            k += 1
+            continue
+        j = k
+        while j + 1 < n and parts[j + 1] == parts[k]:
+            j += 1
+        for y0, y1, (sx0, sx1) in bands[parts[k]]:
+            yc = (y0 + y1) / 2
+            xs, xe = cell(k) + sx0, cell(j) + sx1
+            for c, rail_on_right in ((k - 1, True), (j + 1, False)):
+                if c not in chev_path:
+                    continue
+                lo, hi = hull_box[c]
+                if open_side(c, rail_on_right):
+                    # bar runs into the chevron's notch and ends flush with its outer edge
+                    inside = pathops.op(_rect(lo, y0, hi, y1), hull_path[c], pathops.PathOp.INTERSECTION)
+                    parts_paths.append(inside)
+                    if rail_on_right:
+                        xs = hi
+                    else:
+                        xe = lo
+                else:
+                    # bar starts at the chevron's tip: end it on the outer edge at the bar's corners
+                    spans = [_span_at(chev_path[c], y) for y in (y0, yc, y1)]
+                    spans = [sp for sp in spans if sp]
+                    if rail_on_right:   # `>` then bar: tip points at the bar
+                        xs = min(sp[1] for sp in spans) if spans else hi
+                    else:               # bar then `<`
+                        xe = max(sp[0] for sp in spans) if spans else lo
+            if xe > xs:
+                parts_paths.append(_rect(xs, y0, xe, y1))
+        k = j + 1
+
+    merged = pathops.Path()
+    for p in parts_paths:
+        merged.addPath(p)
+    merged.simplify(fix_winding=True, keep_starting_points=False)
+    merged.clockwise = clockwise  # TrueType: clockwise outers, CFF: counter-clockwise
+    out = RecordingPen()
+    merged.draw(out)
+    return out.value
+
+
+# ---------------------------------------------------------------------------
 # Glyph transplant
 # ---------------------------------------------------------------------------
 
@@ -295,9 +589,10 @@ def jbm_instance(cache, jbm_dir, italic, wght, names):
     return cache[key]
 
 
-def add_glyphs(font, src, names):
+def add_glyphs(font, src, names, fit=True):
     """Copy `names` from font `src` (glyf-flavoured) into `font` (glyf or CFF)."""
     src_set = src.getGlyphSet()
+    scp_set = font.getGlyphSet()
     is_cff = "CFF " in font
     new_order = list(font.getGlyphOrder())
     hmtx = font["hmtx"]
@@ -310,8 +605,11 @@ def add_glyphs(font, src, names):
     for name in names:
         rec = DecomposingRecordingPen(src_set)
         src_set[name].draw(rec)
+        if fit and name != SPACER:
+            composed = compose_rails(name, scp_set, clockwise=not is_cff)
+            rec.value = composed if composed is not None else fit_recording(rec.value, name, src_set, scp_set)
         bp = BoundsPen(src_set)
-        src_set[name].draw(bp)
+        rec.replay(bp)
         lsb = int(round(bp.bounds[0])) if bp.bounds else 0
         width = src["hmtx"][name][0]
 
@@ -385,6 +683,8 @@ def main():
     ap.add_argument("--scp", required=True, type=Path, help="dir with OTF/ and TTF/ (Source Code Pro release)")
     ap.add_argument("--jbm", required=True, type=Path, help="JetBrainsMono repo checkout")
     ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--style", choices=("fit", "jbm"), default="fit",
+                    help="fit: reproportion ligatures to Source Code Pro (v2); jbm: raw JetBrains Mono shapes (v1)")
     ap.add_argument("--only", help="substring filter on file name, e.g. Regular")
     args = ap.parse_args()
 
@@ -405,7 +705,7 @@ def main():
 
             available = set(font.getGlyphOrder()) | set(liga_names)
             kept_top, kept, dropped = select_lookups(jbm_gsub, available)
-            add_glyphs(font, src, liga_names)
+            add_glyphs(font, src, liga_names, fit=args.style == "fit")
             inject_calt(font, kept_top, kept)
             rename(font, ps_family)
 
